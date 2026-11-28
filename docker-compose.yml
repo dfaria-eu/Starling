@@ -1,0 +1,22 @@
+services:
+  starling:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-5081}:80"
+    environment:
+      # Optional: comma-separated proxy IPs/CIDRs if your reverse proxy is outside Docker's private subnet
+      STARLING_TRUSTED_PROXIES: "${STARLING_TRUSTED_PROXIES:-}"
+    volumes:
+      - starling_storage:/var/www/html/storage
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost/api/v1/instance || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  starling_storage:
