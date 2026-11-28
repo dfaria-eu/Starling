@@ -1,29 +1,35 @@
 FROM php:8.2-apache
 
-# Install required system packages and PHP extensions
-RUN apt-get update && apt-get install -y \
+# Install system libraries and PHP extensions required for media processing and archives
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libavif-dev \
+    libjpeg62-turbo-dev \
+    libpng-dev \
+    libwebp-dev \
     libzip-dev \
     unzip \
     zip \
-    && docker-php-ext-install zip
+    && docker-php-ext-configure gd --with-jpeg --with-webp --with-avif \
+    && docker-php-ext-install -j"$(nproc)" gd exif zip \
+    && rm -rf /var/lib/apt/lists/*
 
-# Enable Apache modules (e.g., mod_rewrite)
-RUN a2enmod rewrite
-RUN a2enmod headers
+# Enable Apache modules required by .htaccess routing and CORS/security headers
+RUN a2enmod rewrite headers
 
-# Set working directory
+# Match PHP upload limits with Starling's default 30 MB max_upload_mb setting
+RUN printf "upload_max_filesize = 32M\npost_max_size = 36M\n" > /usr/local/etc/php/conf.d/starling-uploads.ini
+
 WORKDIR /var/www/html
-
-# Copy application files
 COPY . /var/www/html/
 
-RUN echo "umask 0022" >> /etc/profile
+RUN mkdir -p /var/www/html/storage/db /var/www/html/storage/media /var/www/html/storage/runtime \
+    && chown -R www-data:www-data /var/www/html \
+    && chmod -R 755 /var/www/html
 
-# Set proper permissions
-RUN chown -R www-data:www-data /var/www/html && chmod -R 755 /var/www/html
+# Ensure freshly initialised named volumes are writable by Apache (www-data)
+RUN printf '#!/bin/sh\nset -e\nmkdir -p /var/www/html/storage/db /var/www/html/storage/media /var/www/html/storage/runtime\nchown -R www-data:www-data /var/www/html/storage\nexec apache2-foreground\n' > /usr/local/bin/starling-entrypoint.sh \
+    && chmod +x /usr/local/bin/starling-entrypoint.sh
 
-# Expose port 80 for web traffic
 EXPOSE 80
 
-# Start Apache in the foreground
-CMD ["apache2-foreground"]
+CMD ["/usr/local/bin/starling-entrypoint.sh"]
