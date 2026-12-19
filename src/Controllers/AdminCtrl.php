@@ -316,6 +316,10 @@ class AdminCtrl
         }
 
         UserModel::update($target['id'], $updates);
+        if (isset($updates['password'])) {
+            // An administrator resetting a password ends all of that user's sessions.
+            \App\Models\OAuthModel::revokeUserTokens((string)$target['id']);
+        }
         AdminModel::logAction(
             $admin['id'] ?? null,
             'user.update',
