@@ -1227,10 +1227,12 @@ use App\ActivityPub\{Builder, Delivery};
         $domainBlocking = false;
         if (str_starts_with((string)$internalId, 'http')) {
             $ra = DB::one('SELECT domain FROM remote_actors WHERE id=?', [$internalId]);
-            if ($ra) {
+            $candidates = $ra ? domain_and_parents((string)$ra['domain']) : [];
+            if ($candidates) {
+                $in = implode(',', array_fill(0, count($candidates), '?'));
                 $domainBlocking = (bool)DB::one(
-                    'SELECT 1 FROM user_domain_blocks WHERE user_id=? AND domain=?',
-                    [$vid, strtolower((string)$ra['domain'])]
+                    "SELECT 1 FROM user_domain_blocks WHERE user_id=? AND lower(domain) IN ($in)",
+                    array_merge([$vid], $candidates)
                 );
             }
         }
