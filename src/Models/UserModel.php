@@ -300,7 +300,7 @@ class UserModel
                 CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_USERAGENT      => AP_SOFTWARE . '/' . AP_VERSION . ' (+https://' . AP_DOMAIN . ')',
                 CURLOPT_HTTPHEADER     => ['Accept: text/html'],
-            ] + RemoteActorModel::safeCurlResolveOptions($currentUrl));
+            ] + RemoteActorModel::safeCurlResolveOptions($currentUrl) + curl_size_limit_options());
             $response = curl_exec($ch);
             $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
             $lastCode = $code;
