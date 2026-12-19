@@ -53,11 +53,22 @@ $persistInstallSecurityReport = static function (): void {
     if (is_file($path) && (int)@filemtime($path) > time() - 300) {
         return;
     }
-    @file_put_contents(
-        $path,
-        json_encode(install_security_report(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-        LOCK_EX
-    );
+    // The report makes several HTTP requests back to this site, with timeouts.
+    // Run it after the response has been sent, and mark the file first so that
+    // concurrent requests do not all start it: before, the visitor who triggered
+    // it could wait half a minute, and parallel runs could lock the database.
+    if (is_file($path)) {
+        @touch($path);
+    } else {
+        @file_put_contents($path, '{}', LOCK_EX);
+    }
+    defer_after_response(static function () use ($path): void {
+        @file_put_contents(
+            $path,
+            json_encode(install_security_report(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            LOCK_EX
+        );
+    });
 };
 $persistInstallSecurityReport();
 
