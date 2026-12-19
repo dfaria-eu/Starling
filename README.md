@@ -61,6 +61,32 @@ Starling runs on a minimal PHP stack and is compatible with typical LAMP-style h
 2. Open `https://yourdomain.tld//install` and complete the installer.
 3. Open `https://yourdomain.tld//admin` for general settings and instance operation.
 
+### Running behind nginx
+
+The `.htaccess` files that keep `config/`, `src/` and `storage/` private only
+work on Apache and LiteSpeed. On nginx, add equivalent rules yourself, or the
+SQLite database and `storage/config.generated.php` (which holds the instance's
+private keys) can be downloaded:
+
+```
+location ~ ^/(config|src|storage)(/|$) { return 404; }
+location ~ /\.(?!well-known/) { return 404; }
+
+location / {
+    try_files $uri /index.php$is_args$args;
+}
+
+location ~ \.php$ {
+    try_files $uri =404;
+    include fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+    fastcgi_pass unix:/run/php/php-fpm.sock;  # adjust to your PHP-FPM socket
+}
+```
+
+After installing, the admin dashboard shows whether these paths are reachable.
+
 ## Docker Installation (optional)
 
 If you don't want to run the project on 'bare metal', you can use docker containers.
