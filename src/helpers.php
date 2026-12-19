@@ -279,15 +279,33 @@ function client_ip(): string
 {
     $fwd = trim((string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
     if ($fwd !== '' && forwarded_header_trusted_source()) {
-        foreach (explode(',', $fwd) as $candidate) {
-            $candidate = trim($candidate);
-            if (filter_var($candidate, FILTER_VALIDATE_IP)) {
+        // Each proxy appends the address it received the request from, so only the
+        // right-hand end of the list is trustworthy: the client can put anything at
+        // the start. Walk from the right, skip our own proxies, and use the first
+        // address that is not one of them.
+        $hops = array_reverse(array_map('trim', explode(',', $fwd)));
+        $last = '';
+        foreach ($hops as $candidate) {
+            if (!filter_var($candidate, FILTER_VALIDATE_IP)) break;
+            $last = $candidate;
+            if (!forwarded_hop_is_proxy($candidate)) {
                 return $candidate;
             }
         }
+        if ($last !== '') return $last;
     }
     $remote = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
     return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : 'unknown';
+}
+
+/**
+ * A hop in X-Forwarded-For that belongs to our own proxy chain: a configured
+ * trusted proxy, or a loopback or private address.
+ */
+function forwarded_hop_is_proxy(string $ip): bool
+{
+    if (trusted_proxy_match($ip)) return true;
+    return !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
 }
 
 function forwarded_header_trusted_source(): bool

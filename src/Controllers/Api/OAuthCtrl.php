@@ -249,6 +249,20 @@ class OAuthCtrl
         // Validate redirect_uri against registered app URI (RFC 6749 §4.1.2 / open-redirect prevention)
         if (!$this->redirectUriAllowed($app, $redir)) err_out('redirect_uri mismatch', 400);
 
+        // Password and 2FA attempts are limited per address, like the web and admin
+        // login forms; without this the form allowed unlimited guessing.
+        $attemptsByIp = rate_limit_consume('oauth_authorize_ip:' . client_ip(), 10, 900);
+        $pendingUser = $this->pendingTwoFactor()['user']['id'] ?? '';
+        $accountKey = $pendingUser !== '' ? 'id:' . $pendingUser : 'name:' . strtolower(trim((string)($d['username'] ?? '')));
+        $attemptsByAccount = rate_limit_consume('oauth_authorize_account:' . $accountKey, 30, 3600);
+        if (!$attemptsByIp['allowed'] || !$attemptsByAccount['allowed']) {
+            $_SESSION['oauth_csrf'] = bin2hex(random_bytes(16));
+            http_response_code(429);
+            header('Content-Type: text/html; charset=utf-8');
+            echo $this->form($app, $redir, $scope, 'Too many attempts. Please wait a few minutes and try again.', $state, $codeChallenge, $challengeMethod, $_SESSION['oauth_csrf']);
+            exit;
+        }
+
         $pending = $this->pendingTwoFactor();
         if ($pending
             && ($pending['app_id'] ?? '') === $app['id']

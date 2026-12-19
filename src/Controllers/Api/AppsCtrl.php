@@ -9,6 +9,9 @@ class AppsCtrl
 {
     public function create(array $p): void
     {
+        // Registration needs no account, so limit it per address to keep the
+        // apps table from being filled by a script.
+        rate_limit_enforce('apps_create:' . client_ip(), 30, 3600, 'Too many app registrations, try again later');
         $d = req_body();
         if (empty($d['client_name'])) err_out('client_name required', 422);
         if (array_key_exists('scope', $d) || array_key_exists('scopes', $d)) {
