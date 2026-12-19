@@ -10,6 +10,9 @@ class TwoFactorModel
     private const WINDOW = 1;
     private const RECOVERY_COUNT = 10;
 
+    /** Secret set during this request after the configured one was replaced. */
+    private static ?string $securitySecret = null;
+
     public static function isEnabled(array $user): bool
     {
         return !empty($user['two_factor_enabled']) && trim((string)($user['two_factor_secret'] ?? '')) !== '';
@@ -46,7 +49,11 @@ class TwoFactorModel
     public static function encryptSecret(string $secret): string
     {
         if ($secret === '') return '';
-        $key = self::encryptionKey();
+        return self::encryptWithKey($secret, self::encryptionKey());
+    }
+
+    private static function encryptWithKey(string $secret, string $key): string
+    {
         $iv = random_bytes(12);
         $tag = '';
         $cipher = openssl_encrypt($secret, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
@@ -58,6 +65,11 @@ class TwoFactorModel
 
     public static function decryptSecret(string $encoded): string
     {
+        return self::decryptWithKey($encoded, self::encryptionKey());
+    }
+
+    private static function decryptWithKey(string $encoded, string $key): string
+    {
         $encoded = trim($encoded);
         if ($encoded === '') return '';
         if (!str_starts_with($encoded, 'v1:')) return '';
@@ -66,7 +78,7 @@ class TwoFactorModel
         $iv = substr($raw, 0, 12);
         $tag = substr($raw, 12, 16);
         $cipher = substr($raw, 28);
-        $plain = openssl_decrypt($cipher, 'aes-256-gcm', self::encryptionKey(), OPENSSL_RAW_DATA, $iv, $tag);
+        $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
         return $plain === false ? '' : $plain;
     }
 
@@ -190,7 +202,38 @@ class TwoFactorModel
 
     private static function encryptionKey(): string
     {
-        return hash('sha256', AP_SECURITY_SECRET . '|' . __CLASS__, true);
+        return self::keyFor(self::$securitySecret ?? AP_SECURITY_SECRET);
+    }
+
+    private static function keyFor(string $securitySecret): string
+    {
+        return hash('sha256', $securitySecret . '|' . __CLASS__, true);
+    }
+
+    /** Use $secret for the rest of this request (after the configured one was replaced). */
+    public static function useSecuritySecret(string $secret): void
+    {
+        self::$securitySecret = $secret;
+    }
+
+    /**
+     * Re-encrypt every stored 2FA secret from the key of $oldSecret to the key
+     * of $newSecret. Run inside a transaction. Values that do not decrypt with
+     * the old key are left as they are. Returns how many were re-encrypted.
+     */
+    public static function reencryptAll(string $oldSecret, string $newSecret): int
+    {
+        $oldKey = self::keyFor($oldSecret);
+        $newKey = self::keyFor($newSecret);
+        $done = 0;
+        $rows = DB::all("SELECT id, two_factor_secret FROM users WHERE COALESCE(two_factor_secret, '') <> ''");
+        foreach ($rows as $row) {
+            $plain = self::decryptWithKey((string)$row['two_factor_secret'], $oldKey);
+            if ($plain === '') continue;
+            DB::run('UPDATE users SET two_factor_secret=? WHERE id=?', [self::encryptWithKey($plain, $newKey), $row['id']]);
+            $done++;
+        }
+        return $done;
     }
 
     private static function decodeRecoveryHashes(string $json): array
