@@ -1101,7 +1101,29 @@ function site_favicon_url(): string
 
 function text_to_html_linkify_inline(string $text): string
 {
+    // Placeholder delimiters (Unicode private use) cannot come from the user.
+    $text = str_replace(["\u{E000}", "\u{E001}"], '', $text);
     $s = htmlspecialchars($text, ENT_COMPAT | ENT_HTML5, 'UTF-8');
+    // URLs are turned into links first and set aside, so that markup, mentions
+    // and hashtags never run inside them (an "_" or "@name" in a URL used to
+    // break the link). Trailing punctuation stays outside the link.
+    // Limit URL match to 2048 chars to prevent regex backtracking on crafted long strings.
+    $links = [];
+    $s = preg_replace_callback(
+        '~(?<!["\'])https?://[^\s<>"\')\]]{1,2048}~',
+        static function (array $m) use (&$links): string {
+            $url = $m[0];
+            $tail = '';
+            if (preg_match('/(?:[.,;:!?*_~]|&[a-z]+;)+$/i', $url, $t)) {
+                $url  = substr($url, 0, -strlen($t[0]));
+                $tail = $t[0];
+            }
+            if (!preg_match('~^https?://[^/?#]~', $url)) return $m[0];
+            $links[] = '<a href="' . $url . '" rel="nofollow noopener noreferrer" target="_blank">' . $url . '</a>';
+            return "\u{E000}" . (count($links) - 1) . "\u{E001}" . $tail;
+        },
+        $s
+    );
     // Minimal local markup subset.
     $s = preg_replace('/(?<!\*)\*\*([^\n*](?:.*?[^\n*])?)\*\*(?!\*)/u', '<strong>$1</strong>', $s);
     $s = preg_replace('/(?<!~)~~([^\n~](?:.*?[^\n~])?)~~(?!~)/u', '<del>$1</del>', $s);
@@ -1132,13 +1154,6 @@ function text_to_html_linkify_inline(string $text): string
         '<a href="' . AP_BASE_URL . '/users/$1" class="u-url mention">@<span>$1</span></a>',
         $s
     );
-    // URLs first (must run before hashtags to prevent #fragment in URLs becoming hashtag links)
-    // Limit URL match to 2048 chars to prevent regex backtracking on crafted long strings.
-    $s = preg_replace(
-        '~(?<!["\'])https?://[^\s<>"\')\]]{1,2048}~',
-        '<a href="$0" rel="nofollow noopener noreferrer" target="_blank">$0</a>',
-        $s
-    );
     // hashtags — avoid matching URL fragments like #section or mid-word #tokens
     $s = preg_replace_callback(
         '/(?<![\p{L}\p{N}_\/:&?=%.\-])#([\p{L}\p{N}_]+)/u',
@@ -1149,6 +1164,9 @@ function text_to_html_linkify_inline(string $text): string
         },
         $s
     );
+    if ($links) {
+        $s = preg_replace_callback('/\x{E000}(\d+)\x{E001}/u', static fn(array $m): string => $links[(int)$m[1]] ?? '', $s);
+    }
     return $s;
 }
 
@@ -1234,8 +1252,18 @@ function text_to_html(string $text): string
     return text_to_html_render_blocks($text);
 }
 
+/**
+ * The text with URLs blanked out, so that an "@name" or "#tag" inside a link
+ * is not taken for a mention or a hashtag (matches text_to_html_linkify_inline()).
+ */
+function text_without_urls(string $text): string
+{
+    return preg_replace('~https?://[^\s<>"\')\]]{1,2048}~', ' ', $text) ?? $text;
+}
+
 function extract_mentions(string $text): array
 {
+    $text = text_without_urls($text);
     $out = [];
     $remoteSpans = [];
     // remote @user@domain
@@ -1269,7 +1297,7 @@ function extract_mentions(string $text): array
 
 function extract_tags(string $text): array
 {
-    preg_match_all('/(?<![\p{L}\p{N}_\/:&?=%.\-])#([\p{L}\p{N}_]+)/u', $text, $m);
+    preg_match_all('/(?<![\p{L}\p{N}_\/:&?=%.\-])#([\p{L}\p{N}_]+)/u', text_without_urls($text), $m);
     return array_unique(array_map(static fn($t) => mb_strtolower($t, 'UTF-8'), $m[1] ?? []));
 }
 
