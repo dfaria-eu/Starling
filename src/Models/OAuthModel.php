@@ -252,6 +252,20 @@ class OAuthModel
         return null;
     }
 
+    /**
+     * Revoke every access token and pending authorization code of a user,
+     * optionally keeping one token (the one making the current request).
+     */
+    public static function revokeUserTokens(string $userId, ?string $keepStoredToken = null): void
+    {
+        if ($keepStoredToken !== null && $keepStoredToken !== '') {
+            DB::run('DELETE FROM oauth_tokens WHERE user_id=? AND token<>?', [$userId, $keepStoredToken]);
+        } else {
+            DB::run('DELETE FROM oauth_tokens WHERE user_id=?', [$userId]);
+        }
+        try { DB::run('DELETE FROM oauth_codes WHERE user_id=?', [$userId]); } catch (\Throwable) {}
+    }
+
     public static function userByToken(string $tok): ?array
     {
         $row = self::tokenByValue($tok);
