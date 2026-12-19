@@ -1121,6 +1121,12 @@ class InboxProcessor
             self::log($actorId, 'Create-rejected', $a, 'object attributedTo does not match actor');
             return false;
         }
+        if (!is_string($uri) || !self::urlHostMatches($uri, $actorId)) {
+            // A note must live on its author's server; otherwise an actor could claim
+            // ids on other servers and block the real notes that later use them.
+            self::log($actorId, 'Create-rejected', $a, 'object id is not on the actor host');
+            return false;
+        }
 
         if (self::onPollVoteCreate($obj, $actorId)) {
             return true;
@@ -1528,6 +1534,34 @@ class InboxProcessor
     }
 
     /**
+     * Return a note only if its origin vouches for it.
+     *
+     * A copy of a note is trusted as-is only when it came from the server the
+     * note lives on ($source is the URL that server served it from). Anything
+     * else (a copy inside someone else's Announce, an item in another server's
+     * collection, a document whose id points elsewhere) is re-fetched from the
+     * note's own id. The note's author must live on the same host as the note.
+     */
+    private static function noteDataFromOrigin(?array $data, string $uri, string $source): ?array
+    {
+        $accept = 'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/ld+json';
+        $id = is_array($data) && is_string($data['id'] ?? null) ? trim($data['id']) : '';
+        if (!is_array($data) || $id === '' || $source === '' || !self::urlHostMatches($id, $source)) {
+            $target = $id !== '' ? $id : $uri;
+            if ($target === '' || is_local(parse_url($target, PHP_URL_HOST) ?? '')) return null;
+            $data = RemoteActorModel::httpGet($target, $accept);
+            $id = is_array($data) && is_string($data['id'] ?? null) ? trim($data['id']) : '';
+            if ($id === '' || !self::urlHostMatches($id, $target)) return null;
+        }
+        $authors = self::objectAttributedActorIds($data);
+        if ($authors === []) return null;
+        foreach ($authors as $author) {
+            if (!self::urlHostMatches($author, $id)) return null;
+        }
+        return $data;
+    }
+
+    /**
      * Fetch a remote Note by URI and insert it into the local statuses table.
      * Used when a received post quotes or replies to a remote post we don't have cached.
      *
@@ -1544,12 +1578,18 @@ class InboxProcessor
             $uri,
             'application/activity+json'
         );
-        return self::storeFetchedRemoteNoteData($data, $uri, $resolveNested, $ancestorDepth, $refreshExisting);
+        return self::storeFetchedRemoteNoteData($data, $uri, $resolveNested, $ancestorDepth, $refreshExisting, $uri);
     }
 
-    private static function storeFetchedRemoteNoteData(?array $data, string $uri, bool $resolveNested = true, int $ancestorDepth = 4, bool $refreshExisting = false): ?array
+    /**
+     * @param string $source URL of the server that provided $data (the fetched URL,
+     *                       or the collection it was embedded in).
+     */
+    private static function storeFetchedRemoteNoteData(?array $data, string $uri, bool $resolveNested = true, int $ancestorDepth = 4, bool $refreshExisting = false, string $source = ''): ?array
     {
         $noteTypes = ['Note', 'Article', 'Page', 'Question', 'Video', 'Audio', 'Event'];
+        if (!$data || !in_array($data['type'] ?? '', $noteTypes, true)) return null;
+        $data = self::noteDataFromOrigin($data, $uri, $source);
         if (!$data || !in_array($data['type'] ?? '', $noteTypes, true)) return null;
 
         $noteUri = $data['id'] ?? $uri;
@@ -1823,6 +1863,8 @@ class InboxProcessor
         while ($resources && $remainingObjects > 0 && $remainingFetches >= 0) {
             $resource = array_shift($resources);
             $payload = null;
+            // Inline items are only trusted as copies from the server that served them.
+            $payloadSource = is_string($resource) ? $resource : $statusUri;
             if (is_string($resource)) {
                 if ($remainingFetches <= 0) break;
                 $remainingFetches--;
@@ -1846,7 +1888,7 @@ class InboxProcessor
 
                 $before = StatusModel::byUri($itemId);
                 $cached = is_array($item)
-                    ? self::storeFetchedRemoteNoteData($item, $itemId, false, 1, true)
+                    ? self::storeFetchedRemoteNoteData($item, $itemId, false, 1, true, $payloadSource)
                     : self::fetchRemoteNote($itemId, false, 1, true);
                 if ($cached) {
                     $remainingObjects--;
@@ -2667,10 +2709,10 @@ class InboxProcessor
 
         // Se não temos o post original, usar o Note inline (se disponível) ou buscar remotamente
         if (!$orig) {
-            $data = $inlineNote ?? \App\Models\RemoteActorModel::httpGet(
-                $objUri,
-                'application/activity+json'
-            );
+            // An inline copy is only trusted when the booster's server is the note's own
+            // server; otherwise the note is fetched from its origin.
+            $data = self::noteDataFromOrigin($inlineNote, $objUri, $inlineNote ? $actorId : '');
+            if ($data && is_string($data['id'] ?? null)) $objUri = $data['id'];
             $nt = ['Note', 'Article', 'Page', 'Question', 'Video', 'Audio', 'Event'];
             if ($data && in_array($data['type'] ?? '', $nt, true)) {
                 // Guardar o post original
