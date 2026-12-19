@@ -1353,52 +1353,7 @@ function ensure_html(string $content): string
     if ($content === '') return '';
     // If content already contains HTML tags, sanitise and return as-is
     if ($content !== strip_tags($content)) {
-        $html = strip_tags($content, '<p><br><a><strong><em><u><del><code><pre><ul><ol><li><blockquote><span>');
-        // Strip event handler attributes (on*) and style attributes to prevent XSS.
-        // strip_tags keeps all attributes on allowed tags, so we must do this explicitly.
-        $html = preg_replace('/\s+on\w+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]*)/i', '', $html);
-        $html = preg_replace('/\s+style\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]*)/i', '', $html);
-        // Ensure all <a> links are safe: add noopener + blank target so remote links
-        // don't inherit our browsing context. Applies to all <a> tags after sanitisation.
-        $html = preg_replace_callback(
-            '/<a\b([^>]*)>/i',
-            function ($m) {
-                $attrs = $m[1];
-                $safeHref = '';
-                $relTokens = [];
-                $extractMatchValue = static function (array $match): string {
-                    foreach ([1, 2, 3] as $index) {
-                        if (array_key_exists($index, $match)) {
-                            return (string)$match[$index];
-                        }
-                    }
-                    return '';
-                };
-                if (preg_match('/\shref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $attrs, $hrefMatch)) {
-                    $href = html_entity_decode($extractMatchValue($hrefMatch), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                    if (preg_match('~^https?://~i', $href)) {
-                        $safeHref = htmlspecialchars($href, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                    }
-                }
-                if (preg_match('/\srel\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', $attrs, $relMatch)) {
-                    $relRaw = strtolower(html_entity_decode($extractMatchValue($relMatch), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-                    $relTokens = preg_split('/\s+/', trim($relRaw)) ?: [];
-                }
-                // Rebuild the link so unquoted or dangerous href values do not survive.
-                $attrs = preg_replace('/\s+href\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]*)/i', '', $attrs);
-                // Remove existing rel/target so we can re-add them canonically
-                $attrs = preg_replace('/\s+(?:rel|target)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]*)/i', '', $attrs);
-                $hrefAttr = $safeHref !== '' ? ' href="' . $safeHref . '"' : '';
-                $rel = in_array('me', $relTokens, true)
-                    ? 'me nofollow noopener noreferrer'
-                    : 'nofollow noopener noreferrer';
-                return '<a' . $attrs . $hrefAttr . ' rel="' . $rel . '" target="_blank">';
-            },
-            $html
-        );
-        // Normalise apostrophe entities — some servers encode them unnecessarily,
-        // and Ivory may not decode them when showing bio as plain text fallback.
-        return str_replace(['&apos;', '&#039;', '&#39;'], "'", $html);
+        return sanitize_remote_html($content);
     }
     // Plain text: convert to HTML without escaping apostrophes
     $s = htmlspecialchars($content, ENT_COMPAT | ENT_HTML5, 'UTF-8');
@@ -1431,6 +1386,105 @@ function domain_and_parents(string $domain): array
         $out[] = implode('.', array_slice($labels, $i));
     }
     return $out ?: [$domain];
+}
+
+/**
+ * Sanitise HTML received from remote servers with an allow-list.
+ *
+ * The HTML is parsed into a DOM, so attribute tricks that defeat regular
+ * expressions (attributes written without whitespace between them, unusual
+ * quoting, entities) cannot smuggle event handlers or other attributes
+ * through. Only the tags and attributes listed here survive; every other
+ * element is unwrapped (its text is kept), and the content of script-like
+ * elements is dropped entirely.
+ */
+function sanitize_remote_html(string $content): string
+{
+    $allowedTags = ['p', 'br', 'a', 'strong', 'em', 'u', 'del', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'span'];
+    $dropWithContent = ['script', 'style', 'template', 'iframe', 'frame', 'frameset', 'object', 'embed',
+        'noscript', 'noembed', 'noframes', 'textarea', 'title', 'head', 'svg', 'math', 'select', 'option', 'xmp', 'plaintext'];
+
+    if (!class_exists(\DOMDocument::class)) {
+        // Without the DOM extension, fall back to plain text: safe, if less pretty.
+        $text = html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return '<p>' . nl2br(htmlspecialchars(trim($text), ENT_COMPAT | ENT_HTML5, 'UTF-8'), false) . '</p>';
+    }
+
+    $doc = new \DOMDocument();
+    // The XML declaration makes libxml read the input as UTF-8. The body is
+    // used as the root, so a stray closing tag in the content cannot end it early.
+    $content = preg_replace('~</?(?:html|head|body)\b[^>]*>~i', '', $content) ?? '';
+    $wrapped = '<?xml encoding="UTF-8"?><!DOCTYPE html><html><head></head><body>' . $content . '</body></html>';
+    if (!@$doc->loadHTML($wrapped, LIBXML_NONET | LIBXML_NOWARNING | LIBXML_NOERROR)) {
+        return '';
+    }
+    $root = $doc->getElementsByTagName('body')->item(0);
+    if (!$root instanceof \DOMElement) return '';
+
+    // Microformat and Mastodon presentation classes only; anything else could
+    // be used to mimic the interface of this site.
+    $safeClass = static function (string $value): string {
+        $keep = [];
+        foreach (preg_split('/\s+/', trim($value)) ?: [] as $token) {
+            if (preg_match('/^(?:h|p|u|dt|e)-[a-z0-9-]+$/i', $token)
+                || in_array($token, ['mention', 'hashtag', 'ellipsis', 'invisible', 'quote-inline'], true)) {
+                $keep[] = $token;
+            }
+        }
+        return implode(' ', array_unique($keep));
+    };
+
+    $clean = null;
+    $clean = static function (\DOMNode $parent) use (&$clean, $doc, $allowedTags, $dropWithContent, $safeClass): void {
+        // Iterate over a static copy: the loop below changes the child list.
+        foreach (iterator_to_array($parent->childNodes) as $node) {
+            if ($node instanceof \DOMText) continue;
+            if (!$node instanceof \DOMElement) {
+                // Comments, processing instructions, CDATA: remove.
+                $parent->removeChild($node);
+                continue;
+            }
+            $tag = strtolower($node->tagName);
+            if (in_array($tag, $dropWithContent, true)) {
+                $parent->removeChild($node);
+                continue;
+            }
+            $clean($node);
+            if (!in_array($tag, $allowedTags, true)) {
+                // Unknown element: keep its (already cleaned) children, drop the tag.
+                while ($node->firstChild) $parent->insertBefore($node->firstChild, $node);
+                $parent->removeChild($node);
+                continue;
+            }
+
+            $href = $tag === 'a' ? trim(html_entity_decode((string)$node->getAttribute('href'), ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
+            $relTokens = $tag === 'a' ? (preg_split('/\s+/', strtolower(trim((string)$node->getAttribute('rel')))) ?: []) : [];
+            $class = ($tag === 'a' || $tag === 'span') ? $safeClass((string)$node->getAttribute('class')) : '';
+
+            foreach (iterator_to_array($node->attributes) as $attr) {
+                $node->removeAttribute($attr->nodeName);
+            }
+            if ($class !== '') $node->setAttribute('class', $class);
+            if ($tag === 'a') {
+                if (preg_match('~^https?://~i', $href) && !preg_match('/[\x00-\x20]/', $href)) {
+                    $node->setAttribute('href', $href);
+                }
+                $node->setAttribute('rel', in_array('me', $relTokens, true)
+                    ? 'me nofollow noopener noreferrer'
+                    : 'nofollow noopener noreferrer');
+                $node->setAttribute('target', '_blank');
+            }
+        }
+    };
+    $clean($root);
+
+    $html = '';
+    foreach ($root->childNodes as $child) {
+        $html .= $doc->saveHTML($child);
+    }
+    // Normalise apostrophe entities: some servers encode them unnecessarily,
+    // and Ivory may not decode them when showing bio as plain text fallback.
+    return str_replace(['&apos;', '&#039;', '&#39;'], "'", $html);
 }
 
 /**
