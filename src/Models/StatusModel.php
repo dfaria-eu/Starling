@@ -1083,12 +1083,16 @@ class StatusModel
     {
         if (!$domains) return '';
         $pdo = DB::pdo();
-        $clauses = array_map(function($d) use ($col, $pdo) {
+        // Host part of the actor URL (between "://" and the next "/"), lowercased,
+        // so that a block on a domain also hides its subdomains.
+        $url  = "COALESCE($col, '')";
+        $rest = "substr($url, instr($url, '://') + 3)";
+        $host = "lower(substr($rest, 1, instr($rest || '/', '/') - 1))";
+        $clauses = array_map(function($d) use ($host, $pdo) {
+            $d = strtolower((string)$d);
             $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $d);
-            $https   = $pdo->quote('https://' . $escaped . '/%');
-            $http    = $pdo->quote('http://'  . $escaped . '/%');
-            return " AND $col NOT LIKE $https ESCAPE '\\'"
-                 . " AND $col NOT LIKE $http  ESCAPE '\\'";
+            return " AND NOT ($host = " . $pdo->quote($d)
+                 . " OR $host LIKE " . $pdo->quote('%.' . $escaped) . " ESCAPE '\\')";
         }, $domains);
         return implode('', $clauses);
     }
