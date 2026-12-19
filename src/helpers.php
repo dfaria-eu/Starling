@@ -822,6 +822,44 @@ function install_security_report(): array
     ];
 }
 
+/** Largest response body accepted from another server (JSON documents, HTML pages). */
+const REMOTE_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * cURL options that abort a transfer once the response body passes $maxBytes,
+ * so a hostile or broken server cannot make a request use unbounded memory.
+ * The transfer then fails with CURLE_ABORTED_BY_CALLBACK or CURLE_FILESIZE_EXCEEDED.
+ */
+function curl_size_limit_options(int $maxBytes = REMOTE_RESPONSE_MAX_BYTES): array
+{
+    return [
+        CURLOPT_MAXFILESIZE      => $maxBytes,
+        CURLOPT_NOPROGRESS       => false,
+        CURLOPT_XFERINFOFUNCTION => static fn($ch, $dlTotal, $dlNow, $ulTotal, $ulNow): int
+            => ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0,
+    ];
+}
+
+/** True when a cURL error number means the size limit above stopped the transfer. */
+function curl_errno_is_size_limit(int $errno): bool
+{
+    return $errno === 42 || $errno === 63;
+}
+
+/**
+ * A CURLOPT_WRITEFUNCTION that keeps the first $keepBytes of the body in $buffer
+ * and discards the rest without failing the transfer. For requests where only
+ * the status matters and the body is kept for logs (deliveries).
+ */
+function curl_capped_writer(string &$buffer, int $keepBytes = 65536): \Closure
+{
+    return static function ($ch, string $chunk) use (&$buffer, $keepBytes): int {
+        $room = $keepBytes - strlen($buffer);
+        if ($room > 0) $buffer .= substr($chunk, 0, $room);
+        return strlen($chunk);
+    };
+}
+
 function install_security_probe(string $url): array
 {
     if (!function_exists('curl_init')) {

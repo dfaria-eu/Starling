@@ -539,10 +539,13 @@ class Delivery
         foreach ($hdrs as $k => $v) $headerLines[] = "$k: $v";
 
         $ch = curl_init($inboxUrl);
+        $discarded = '';
         curl_setopt_array($ch, [
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $body,
             CURLOPT_RETURNTRANSFER => true,
+            // Only the status matters; do not hold a large response in memory.
+            CURLOPT_WRITEFUNCTION  => curl_capped_writer($discarded, 0),
             CURLOPT_CONNECTTIMEOUT => self::deliveryConnectTimeout(),
             CURLOPT_TIMEOUT        => self::deliveryTimeout(),
             CURLOPT_SSL_VERIFYPEER => true,
@@ -879,6 +882,7 @@ class Delivery
             $mh      = curl_multi_init();
             $handles = []; // keyed by row id: ['ch' => resource, 'row' => array]
             $responseHeadersMap = [];
+            $responseBodyMap = [];
 
             // Batch-fetch all actors needed for this batch (avoids N+1 queries).
             $actorIds = array_values(array_unique(array_column($rows, 'actor_id')));
@@ -927,10 +931,13 @@ class Delivery
                 $inboxUrl = (string)$row['inbox_url'];
                 $rowId = (string)$row['id'];
                 $responseHeadersMap[$rowId] = [];
+                $responseBodyMap[$rowId] = '';
                 curl_setopt_array($ch, [
                     CURLOPT_POST           => true,
                     CURLOPT_POSTFIELDS     => $body,
                     CURLOPT_RETURNTRANSFER => true,
+                    // Keep only the start of the response (for the delivery log).
+                    CURLOPT_WRITEFUNCTION  => curl_capped_writer($responseBodyMap[$rowId]),
                     CURLOPT_CONNECTTIMEOUT => self::deliveryConnectTimeout(),
                     CURLOPT_TIMEOUT        => self::deliveryTimeout(),
                     CURLOPT_SSL_VERIFYPEER => true,
@@ -966,7 +973,7 @@ class Delivery
                 $responseHeaders = $responseHeadersMap[$rowId] ?? [];
                 $code     = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $curlErr  = trim((string)curl_error($ch));
-                $rawBody  = (string)curl_multi_getcontent($ch);
+                $rawBody  = (string)($responseBodyMap[$rowId] ?? '');
                 $ok       = $code >= 200 && $code < 300;
                 curl_multi_remove_handle($mh, $ch);
                 self::closeCurlHandle($ch);
