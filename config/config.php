@@ -59,9 +59,10 @@ define('AP_DOMAIN',        $starlingDomain);
 define('AP_NAME',          (string)$starlingCfg['name']);
 define('AP_DESCRIPTION',   $starlingDescription);
 define('AP_ADMIN_EMAIL',   (string)$starlingCfg['admin_email']);
-define('AP_SECURITY_SECRET', trim((string)($starlingCfg['security_secret'] ?? '')) !== ''
-    ? (string)$starlingCfg['security_secret']
-    : hash('sha256', ROOT . '|' . __FILE__));
+// No predictable fallback: bootstrap.php generates a random secret when none is
+// configured. The old fallback is kept only to recognise it and replace it.
+define('AP_SECURITY_SECRET', trim((string)($starlingCfg['security_secret'] ?? '')));
+define('AP_LEGACY_SECURITY_SECRET', hash('sha256', ROOT . '|' . __FILE__));
 define('AP_BASE_URL',      $starlingBaseUrl);
 
 // ROOT is defined automatically by index.php
