@@ -241,6 +241,29 @@ function defer_after_response(callable $fn): void
 }
 
 /**
+ * Take one of $slots concurrency slots named $name, without waiting.
+ * Returns the open lock handle (keep it for as long as the slot is in use;
+ * the lock is released when it is closed or the process ends), or null when
+ * every slot is taken. $slots <= 0 means no limit.
+ *
+ * @return resource|true|null
+ */
+function concurrency_slot_acquire(string $name, int $slots)
+{
+    if ($slots <= 0) return true;
+    $dir = ROOT . '/storage/runtime/slots';
+    if (!is_dir($dir)) @mkdir($dir, 0755, true);
+    $base = $dir . '/' . md5($name);
+    for ($i = 0; $i < $slots; $i++) {
+        $fh = @fopen($base . '-' . $i . '.lock', 'c');
+        if (!$fh) return true; // fail open: storage problems must not break the API
+        if (flock($fh, LOCK_EX | LOCK_NB)) return $fh;
+        fclose($fh);
+    }
+    return null;
+}
+
+/**
  * Cross-request throttle for expensive background work on shared hosting.
  * Returns true when the caller may proceed now, false when it should skip.
  */
