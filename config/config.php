@@ -21,7 +21,7 @@ $starlingDefaults = [
     // time); these caps keep enough workers free for ordinary requests.
     'streaming_max_connections' => 4,
     'streaming_max_per_ip'      => 2,
-    'version'       => '0.0.6',
+    'version'       => '0.0.7',
     'software'      => 'starling',
     'source_url'    => 'https://github.com/dfaria-eu/Starling/',
     'atproto_did'   => '',

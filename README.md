@@ -1,4 +1,4 @@
-# ⋰⋱ Starling (v0.0.6)
+# ⋰⋱ Starling (v0.0.7)
 
 > The simplest way to run your own fediverse server: no database, no workers, no DevOps.
 
@@ -52,14 +52,15 @@ Tested clients so far include Ivory, Mastodon iOS, Elk, Phanpy, Fedicat, MastoBl
 ## Requirements
 
 - PHP 8.2 or newer with SQLite support
+- Recommended: the DOM extension (often packaged as `php-xml`). Starling uses it to clean the HTML of posts from other servers; without it, those posts are shown as plain text.
 
 Starling runs on a minimal PHP stack and is compatible with typical LAMP-style hosting environments (no MySQL required). This makes it suitable for shared hosting, low-cost hosting, small VPS, or personal instances.
 
 ## Quick Start
 
 1. Copy the project to your server.
-2. Open `https://yourdomain.tld//install` and complete the installer.
-3. Open `https://yourdomain.tld//admin` for general settings and instance operation.
+2. Open `https://yourdomain.tld/install` and complete the installer.
+3. Open `https://yourdomain.tld/admin` for general settings and instance operation.
 
 ### Running behind nginx
 
@@ -110,6 +111,20 @@ services:
 5. Configure a reverse proxy to send traffic through to port 5081. Nginx or a Cloudflare tunnel, for example.
 6. Open `https://yourdomain.tld/install` in your browser and complete the installer.
 7. Open `https://yourdomain.tld/admin` for general settings and instance operation.
+
+## Upgrading
+
+1. Back up the `storage/` directory. It holds the SQLite database, the uploaded media and `config.generated.php` with the instance's keys.
+2. Replace the other files with the new version and leave `storage/` as it is. With Docker, pull the new code into the project directory and run `docker compose up --build -d` again.
+3. Open the site once. Database changes are applied automatically on the first request.
+
+### Upgrading to 0.0.7
+
+Version 0.0.7 fixes several security issues in federation, HTTP signatures, remote HTML, login limits and sessions. Every instance should upgrade. Apart from the nginx check below, nothing has to be done by hand:
+
+- If the instance was still using the old path-derived security secret, it is replaced by a random one on the first request, and the stored two-factor secrets are re-encrypted with it. Users keep their two-factor setup.
+- Signatures from other servers now have to cover the request target, a timestamp and, when the request has a body, its digest. Current versions of Mastodon, GoToSocial, Misskey and other common servers already sign all of these.
+- On nginx, check that the rules under [Running behind nginx](#running-behind-nginx) are in place; the admin dashboard shows whether the private paths are reachable.
 
 ## Project Status
 
