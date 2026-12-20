@@ -17,6 +17,10 @@ $starlingDefaults = [
     'home_timeline_max_items' => 800,
     'list_timeline_max_items' => 800,
     'debug'         => false,
+    // Server-sent event streams keep one PHP worker busy each (up to 25 s at a
+    // time); these caps keep enough workers free for ordinary requests.
+    'streaming_max_connections' => 4,
+    'streaming_max_per_ip'      => 2,
     'version'       => '0.0.6',
     'software'      => 'starling',
     'source_url'    => 'https://github.com/dfaria-eu/Starling/',
@@ -77,3 +81,5 @@ define('AP_SOFTWARE',      (string)$starlingCfg['software']);
 
 define('AP_SOURCE_URL',    $starlingSourceUrl);
 define('AP_ATPROTO_DID',   (string)$starlingCfg['atproto_did']);
+define('AP_STREAMING_MAX_CONNECTIONS', max(0, (int)$starlingCfg['streaming_max_connections']));
+define('AP_STREAMING_MAX_PER_IP',      max(0, (int)$starlingCfg['streaming_max_per_ip']));

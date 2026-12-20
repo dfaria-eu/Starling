@@ -1279,6 +1279,20 @@ class MiscCtrl
         $user = $isPublicStream ? (authed_user() ?? []) : require_auth('read');
         $lastId = $_SERVER['HTTP_LAST_EVENT_ID'] ?? ($_GET['since'] ?? null);
 
+        // Each open stream holds a PHP worker. Cap streams per address and in
+        // total, so a few clients (with or without an account) cannot take every
+        // worker and make the site stop answering. Clients fall back to polling.
+        $ipSlot = concurrency_slot_acquire('sse_ip:' . client_ip(), AP_STREAMING_MAX_PER_IP);
+        if ($ipSlot === null) {
+            header('Retry-After: 30');
+            json_out(['error' => 'Too many streaming connections from this address'], 429);
+        }
+        $globalSlot = concurrency_slot_acquire('sse_global', AP_STREAMING_MAX_CONNECTIONS);
+        if ($globalSlot === null) {
+            header('Retry-After: 30');
+            json_out(['error' => 'Streaming is busy, try again later'], 503);
+        }
+
         // SSE headers obrigatórios
         header('Content-Type: text/event-stream');
         header('Cache-Control: no-cache');
