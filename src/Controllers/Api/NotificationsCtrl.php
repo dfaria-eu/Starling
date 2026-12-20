@@ -156,9 +156,12 @@ class NotificationsCtrl
         if (!str_starts_with($fromId, 'http')) return false;
         $ra = DB::one('SELECT domain FROM remote_actors WHERE id=?', [$fromId]);
         if (!$ra || ($ra['domain'] ?? '') === '') return false;
+        $candidates = domain_and_parents((string)$ra['domain']);
+        if (!$candidates) return false;
+        $in = implode(',', array_fill(0, count($candidates), '?'));
         return (bool)DB::one(
-            'SELECT 1 FROM user_domain_blocks WHERE user_id=? AND domain=?',
-            [$viewerId, strtolower((string)$ra['domain'])]
+            "SELECT 1 FROM user_domain_blocks WHERE user_id=? AND lower(domain) IN ($in)",
+            array_merge([$viewerId], $candidates)
         );
     }
 

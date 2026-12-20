@@ -1387,12 +1387,36 @@ function ensure_html(string $content): string
 }
 
 /**
+ * The domain itself and every parent domain, lowercased:
+ * "a.b.example.com" gives a.b.example.com, b.example.com, example.com.
+ * The bare top-level label is left out.
+ *
+ * @return list<string>
+ */
+function domain_and_parents(string $domain): array
+{
+    $domain = strtolower(trim($domain, " \t\n\r\0\x0B."));
+    if ($domain === '') return [];
+    $labels = explode('.', $domain);
+    $out = [];
+    for ($i = 0; $i < count($labels) - 1; $i++) {
+        $out[] = implode('.', array_slice($labels, $i));
+    }
+    return $out ?: [$domain];
+}
+
+/**
  * Check if a domain is in the domain_blocks table.
  */
 function is_domain_blocked(string $domain): bool
 {
+    // A block on a domain also covers its subdomains, otherwise a blocked
+    // server could keep federating from any other subdomain of the same name.
+    $candidates = domain_and_parents($domain);
+    if (!$candidates) return false;
     try {
-        return (bool)\App\Models\DB::one('SELECT 1 FROM domain_blocks WHERE domain=? COLLATE NOCASE', [$domain]);
+        $in = implode(',', array_fill(0, count($candidates), '?'));
+        return (bool)\App\Models\DB::one("SELECT 1 FROM domain_blocks WHERE lower(domain) IN ($in)", $candidates);
     } catch (\Throwable) {
         return false;
     }
