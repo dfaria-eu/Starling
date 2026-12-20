@@ -97,19 +97,66 @@ $writeGeneratedConfig = static function (array $config): bool {
 };
 
 $ensureSecuritySecret = static function () use ($writeGeneratedConfig): void {
+    // Older versions fell back to a secret derived from the install path, which
+    // anyone who can guess the path can recompute. Replace an empty or derived
+    // secret with a random one, re-encrypting stored 2FA secrets with it.
+    $predictable = [
+        '',
+        AP_LEGACY_SECURITY_SECRET,
+        hash('sha256', ROOT . '|bootstrap-security-secret'),
+    ];
+    if (!in_array(AP_SECURITY_SECRET, $predictable, true)) {
+        return;
+    }
     $generatedPath = ROOT . '/storage/config.generated.php';
     if (!is_file($generatedPath)) {
         return;
     }
-    $config = require $generatedPath;
-    if (!is_array($config)) {
+    // If storage is read-only, try again only every few minutes.
+    if (!throttle_allow('security_secret_rotate', 300)) {
         return;
     }
-    if (!empty($config['security_secret'])) {
+    $runtimeDir = ROOT . '/storage/runtime';
+    if (!is_dir($runtimeDir)) @mkdir($runtimeDir, 0755, true);
+    $lock = @fopen($runtimeDir . '/security_secret.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) {
         return;
     }
-    $config['security_secret'] = defined('AP_SECURITY_SECRET') ? AP_SECURITY_SECRET : hash('sha256', ROOT . '|bootstrap-security-secret');
-    $writeGeneratedConfig($config);
+    try {
+        if (function_exists('opcache_invalidate')) @opcache_invalidate($generatedPath, true);
+        $config = require $generatedPath;
+        if (!is_array($config)) {
+            return;
+        }
+        $current = trim((string)($config['security_secret'] ?? ''));
+        if (!in_array($current, $predictable, true)) {
+            // Another request replaced it already.
+            \App\Models\TwoFactorModel::useSecuritySecret($current);
+            return;
+        }
+        // Until now an empty secret meant the path-derived fallback.
+        $old = $current !== '' ? $current : AP_LEGACY_SECURITY_SECRET;
+        $new = bin2hex(random_bytes(32));
+        $pdo = \App\Models\DB::pdo();
+        $pdo->beginTransaction();
+        try {
+            \App\Models\TwoFactorModel::reencryptAll($old, $new);
+            $config['security_secret'] = $new;
+            if (!$writeGeneratedConfig($config)) {
+                throw new \RuntimeException('Could not write storage/config.generated.php');
+            }
+            $pdo->commit();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log('Could not replace the predictable security secret: ' . $e->getMessage());
+            return;
+        }
+        if (function_exists('opcache_invalidate')) @opcache_invalidate($generatedPath, true);
+        \App\Models\TwoFactorModel::useSecuritySecret($new);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 };
 
 $migrateLegacyConfig = static function (int $userCount) use ($writeGeneratedConfig): void {
@@ -130,7 +177,8 @@ $migrateLegacyConfig = static function (int $userCount) use ($writeGeneratedConf
         'name'          => AP_NAME,
         'description'   => AP_DESCRIPTION,
         'admin_email'   => AP_ADMIN_EMAIL,
-        'security_secret' => defined('AP_SECURITY_SECRET') ? AP_SECURITY_SECRET : bin2hex(random_bytes(32)),
+        // Kept as is here; $ensureSecuritySecret replaces it if it is empty or derived.
+        'security_secret' => AP_SECURITY_SECRET,
         'base_url'      => AP_BASE_URL,
         'db_path'       => AP_DB_PATH,
         'media_dir'     => AP_MEDIA_DIR,
