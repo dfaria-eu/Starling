@@ -114,6 +114,33 @@ class CryptoModel
      *
      * @return array{ok:bool,error:string,key_id:string,actor_url:string,algorithm:string,headers:string}
      */
+    /**
+     * draft-cavage signatures: require (request-target), a signed timestamp
+     * (date or (created)) and, for requests with a body, a signed digest.
+     */
+    private static function legacySignatureCoverageError(array $signed, string $body): string
+    {
+        if (!in_array('(request-target)', $signed, true)) return 'signature_missing_covered:(request-target)';
+        if (!in_array('date', $signed, true) && !in_array('(created)', $signed, true)) return 'signature_missing_covered:date';
+        if ($body !== '' && !in_array('digest', $signed, true)) return 'signature_missing_covered:digest';
+        return '';
+    }
+
+    /**
+     * RFC 9421 signatures: require @method, the target (@target-uri or @path)
+     * and, for requests with a body, a signed content digest.
+     */
+    private static function modernSignatureCoverageError(array $covered, string $body): string
+    {
+        $covered = array_map('strtolower', $covered);
+        if (!in_array('@method', $covered, true)) return 'signature_missing_covered:@method';
+        if (!in_array('@target-uri', $covered, true) && !in_array('@path', $covered, true)) return 'signature_missing_covered:@target-uri';
+        if ($body !== '' && !in_array('content-digest', $covered, true) && !in_array('digest', $covered, true)) {
+            return 'signature_missing_covered:content-digest';
+        }
+        return '';
+    }
+
     public static function verifyIncomingDetailed(array $headers, string $method, string $path, string $body = '', string $actorHint = ''): array
     {
         $sig = $headers['signature'] ?? '';
@@ -153,8 +180,16 @@ class CryptoModel
             return self::signatureResult(false, 'unsupported_algorithm:' . $algorithm, $keyId, self::actorUrlForSignature($keyId, $actorHint), $algorithm, $hm[1]);
         }
 
-        $hdrList = explode(' ', $hm[1]);
+        $hdrList = array_values(array_filter(array_map('strtolower', explode(' ', $hm[1])), 'strlen'));
         $sigB64  = $sm[1];
+
+        // The signature must cover what makes the request unique: the method and
+        // path, a timestamp, and (when there is a body) its digest. Otherwise a
+        // signature over a few headers could be reused with a different body.
+        $coverageError = self::legacySignatureCoverageError($hdrList, $body);
+        if ($coverageError !== '') {
+            return self::signatureResult(false, $coverageError, $keyId, self::actorUrlForSignature($keyId, $actorHint), $algorithm, $hm[1]);
+        }
 
         // hs2019 (IETF draft-cavage-http-signatures-12) supports (created) and (expires)
         // pseudo-headers whose values come from the Signature header parameters, not HTTP headers.
@@ -403,6 +438,18 @@ class CryptoModel
                 }
                 $parts[] = '"' . $component . '": ' . $headers[$component];
             }
+        }
+
+        $coverageError = self::modernSignatureCoverageError($covered, $body);
+        if ($coverageError !== '') {
+            return [
+                'ok' => false,
+                'error' => $coverageError,
+                'key_id' => $keyId,
+                'actor_url' => $keyId !== '' ? self::actorUrlFromKeyId($keyId) : '',
+                'algorithm' => $alg,
+                'headers' => $componentsRaw,
+            ];
         }
 
         // RFC 9421 signs @signature-params exactly as serialized in
