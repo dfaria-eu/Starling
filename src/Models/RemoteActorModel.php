@@ -89,8 +89,23 @@ class RemoteActorModel
             return ['ok' => false, 'actor' => null, 'error' => $http['error']];
         }
         $data = $http['data'];
-        if (!$data || empty($data['id'])) {
+        if (!$data || empty($data['id']) || !is_string($data['id'])) {
             return ['ok' => false, 'actor' => null, 'error' => 'actor_response_missing_id'];
+        }
+
+        // The document must really belong to the id it claims. Otherwise any
+        // server could serve a document with someone else's id and replace that
+        // actor's cached public key and inbox. Accept the id when it is the URL we
+        // asked for or lives on the same origin; otherwise dereference the claimed
+        // id itself and only accept it if its own origin confirms it.
+        if (!self::sameOrigin($data['id'], $url)) {
+            $confirm = self::isSafeUrl($data['id'])
+                ? self::httpGetDetailed($data['id'], self::ACTOR_ACCEPT)
+                : ['ok' => false, 'data' => null];
+            if (!$confirm['ok'] || !is_array($confirm['data']) || ($confirm['data']['id'] ?? null) !== $data['id']) {
+                return ['ok' => false, 'actor' => null, 'error' => 'actor_id_origin_mismatch'];
+            }
+            $data = $confirm['data'];
         }
 
         // fetchCounts=true on explicit profile refreshes (force=true); skip during inbox processing
@@ -98,6 +113,22 @@ class RemoteActorModel
         return $actor
             ? ['ok' => true, 'actor' => $actor, 'error' => '']
             : ['ok' => false, 'actor' => null, 'error' => 'actor_upsert_failed'];
+    }
+
+    /**
+     * True when both URLs have the same scheme, host and port.
+     */
+    public static function sameOrigin(string $a, string $b): bool
+    {
+        $pa = parse_url($a);
+        $pb = parse_url($b);
+        if (!is_array($pa) || !is_array($pb)) return false;
+        $origin = static function (array $p): string {
+            $scheme = strtolower((string)($p['scheme'] ?? ''));
+            $port = (int)($p['port'] ?? ($scheme === 'https' ? 443 : ($scheme === 'http' ? 80 : 0)));
+            return $scheme . '://' . strtolower((string)($p['host'] ?? '')) . ':' . $port;
+        };
+        return ($pa['host'] ?? '') !== '' && $origin($pa) === $origin($pb);
     }
 
     /**
