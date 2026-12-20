@@ -422,6 +422,12 @@ use App\ActivityPub\{Builder, Delivery};
 
         if ($upd) {
             UserModel::update($user['id'], $upd);
+            if (isset($upd['password'])) {
+                // A new password must end the other sessions: whoever knew the old
+                // one may already hold a token. Keep only the token making this request.
+                $ctx = auth_context();
+                \App\Models\OAuthModel::revokeUserTokens($user['id'], (string)($ctx['token']['token'] ?? ''));
+            }
             // Federate actor update to followers (skip if only password changed)
             if (array_diff_key($upd, ['password' => 1])) {
                 $updated = UserModel::byId($user['id']);
