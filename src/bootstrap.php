@@ -201,7 +201,6 @@ $migrateLegacyConfig = static function (int $userCount) use ($writeGeneratedConf
         'home_timeline_max_items' => defined('AP_HOME_TIMELINE_MAX_ITEMS') ? AP_HOME_TIMELINE_MAX_ITEMS : 800,
         'list_timeline_max_items' => defined('AP_LIST_TIMELINE_MAX_ITEMS') ? AP_LIST_TIMELINE_MAX_ITEMS : 800,
         'debug'         => AP_DEBUG,
-        'version'       => AP_VERSION,
         'software'      => AP_SOFTWARE,
         'source_url'    => defined('AP_SOURCE_URL') ? AP_SOURCE_URL : AP_BASE_URL,
         'atproto_did'   => defined('AP_ATPROTO_DID') ? AP_ATPROTO_DID : '',

@@ -37,6 +37,9 @@ if (is_file($starlingConfigFile)) {
 }
 
 $starlingCfg = array_merge($starlingDefaults, $starlingLoaded);
+// The version belongs to the code, not to the instance. Older installs saved it in
+// config.generated.php, where it would otherwise hide every later upgrade.
+$starlingCfg['version'] = $starlingDefaults['version'];
 $starlingBaseUrl = rtrim((string)($starlingCfg['base_url'] ?? ''), '/');
 if ($starlingBaseUrl === '') {
     $starlingBaseUrl = 'https://' . $starlingCfg['domain'];

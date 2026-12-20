@@ -1190,7 +1190,6 @@ HTML;
             'post_chars'    => AP_POST_CHARS,
             'oauth_token_ttl_days' => oauth_token_ttl_days(),
             'debug'         => AP_DEBUG,
-            'version'       => AP_VERSION,
             'software'      => AP_SOFTWARE,
             'source_url'    => AP_SOURCE_URL,
             'atproto_did'   => '',
