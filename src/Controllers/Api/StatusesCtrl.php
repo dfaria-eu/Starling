@@ -854,7 +854,7 @@ class StatusesCtrl
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_USERAGENT      => AP_SOFTWARE . '/' . AP_VERSION . ' (+https://' . AP_DOMAIN . ')',
             CURLOPT_HTTPHEADER     => ['Accept: text/html'],
-        ] + RemoteActorModel::safeCurlResolveOptions($normalizedUrl));
+        ] + RemoteActorModel::safeCurlResolveOptions($normalizedUrl) + curl_size_limit_options());
         $html = curl_exec($ch);
         $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
         if (PHP_VERSION_ID < 80000) {

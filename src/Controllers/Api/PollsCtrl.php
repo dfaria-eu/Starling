@@ -104,7 +104,7 @@ class PollsCtrl
                 'Accept: application/json',
                 'User-Agent: ' . AP_SOFTWARE . '/' . AP_VERSION . ' (+https://' . AP_DOMAIN . ')',
             ],
-        ] + RemoteActorModel::safeCurlResolveOptions($endpoint));
+        ] + RemoteActorModel::safeCurlResolveOptions($endpoint) + curl_size_limit_options());
         $raw = curl_exec($ch);
         if (PHP_VERSION_ID < 80000) {
             curl_close($ch);

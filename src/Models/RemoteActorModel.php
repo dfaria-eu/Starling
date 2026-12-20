@@ -446,7 +446,7 @@ class RemoteActorModel
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_HTTPHEADER     => $buildHeaders($currentUrl),
-            ] + self::safeCurlResolveOptions($currentUrl));
+            ] + self::safeCurlResolveOptions($currentUrl) + curl_size_limit_options());
             $response = curl_exec($ch);
             $errno    = curl_errno($ch);
             $err      = curl_error($ch);
@@ -458,7 +458,9 @@ class RemoteActorModel
                 return [
                     'ok' => false,
                     'data' => null,
-                    'error' => $errno === 6 ? 'dns_unresolved' : ('curl_error:' . ($err !== '' ? $err : (string)$errno)),
+                    'error' => $errno === 6 ? 'dns_unresolved'
+                        : (curl_errno_is_size_limit($errno) ? 'response_too_large'
+                        : ('curl_error:' . ($err !== '' ? $err : (string)$errno))),
                     'http_code' => $httpCode,
                 ];
             }
@@ -707,7 +709,7 @@ class RemoteActorModel
                     'Accept: ' . $query['accept'],
                     'User-Agent: ' . AP_SOFTWARE . '/' . AP_VERSION . ' (+https://' . AP_DOMAIN . ')',
                 ],
-            ]);
+            ] + curl_size_limit_options(65536));
             $raw = curl_exec($ch);
             self::closeCurlHandle($ch);
             if (!is_string($raw) || $raw === '') continue;
