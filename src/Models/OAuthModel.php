@@ -179,6 +179,11 @@ class OAuthModel
 
     public static function deleteApp(string $appId, string $ownerUserId): void
     {
+        // Check ownership here as well, so that tokens of an app the caller does
+        // not own are never removed, whatever the controller checked before.
+        if (!DB::one('SELECT 1 FROM oauth_apps WHERE id=? AND owner_user_id=?', [$appId, $ownerUserId])) {
+            return;
+        }
         DB::delete('oauth_codes', 'app_id=?', [$appId]);
         DB::delete('oauth_tokens', 'app_id=?', [$appId]);
         DB::delete('oauth_apps', 'id=? AND owner_user_id=?', [$appId, $ownerUserId]);
