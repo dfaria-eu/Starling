@@ -204,6 +204,28 @@ class InboxProcessor
         return $result;
     }
 
+    /**
+     * True only when the origin server states that the resource is gone:
+     * HTTP 404 or 410, or a Tombstone with the same id. Network errors and
+     * any other answer count as "not confirmed".
+     */
+    private static function originConfirmsGone(string $url): bool
+    {
+        if ($url === '' || !RemoteActorModel::isSafeUrl($url)) return false;
+        $fetched = RemoteActorModel::httpGetDetailed(
+            $url,
+            'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/ld+json'
+        );
+        $code = (int)($fetched['http_code'] ?? 0);
+        if (!$fetched['ok']) {
+            return $code === 404 || $code === 410;
+        }
+        $data = $fetched['data'];
+        return is_array($data)
+            && ($data['type'] ?? '') === 'Tombstone'
+            && self::sameActorIdentity((string)($data['id'] ?? ''), $url);
+    }
+
     private static function verifyForwardedDelete(array $activity, string $actorId, string $signedActor): array
     {
         if (!self::sameActorIdentity($actorId, $signedActor)
@@ -224,6 +246,13 @@ class InboxProcessor
         }
         if (!self::sameActorIdentity($objectId, $actorId) && !self::urlHostMatches($objectId, $actorId)) {
             return ['ok' => false, 'type' => 'origin_fetch', 'error' => 'delete_object_not_on_actor_origin', 'url' => $objectId];
+        }
+        // This path is only reached when the activity is not validly signed by its
+        // actor (a forwarder signed it, or the signature failed on a retry), so the
+        // activity itself proves nothing: being addressed is not the same as being
+        // allowed to delete. Only act when the origin confirms the object is gone.
+        if (!self::originConfirmsGone($objectId)) {
+            return ['ok' => false, 'type' => 'origin_fetch', 'error' => 'delete_object_still_exists_at_origin', 'url' => $objectId];
         }
 
         return [
@@ -798,8 +827,8 @@ class InboxProcessor
         // Account-level Delete: actor == object (tombstone). The deleted actor's key
         // endpoint returns 404, so normal verification always fails. This is the classic
         // ActivityPub tombstone problem — all major implementations accept these.
-        // A forged account-Delete can only remove our cached copy of a remote actor,
-        // which is harmless (data re-fetched on next contact).
+        // A forged account-Delete would remove the actor's follows and posts, so it is
+        // only accepted without a valid signature when the actor's server confirms it.
         $isAccountDelete = ($type === 'Delete' && $objId !== '' && self::sameActorIdentity($objId, $actorId));
 
         $hasHttpSignature = !empty($headers['signature']);
@@ -868,15 +897,16 @@ class InboxProcessor
                                 return false;
                             }
                         }
-                    } elseif ($isAccountDelete) {
-                        // Verification failed because the actor is gone — accept anyway.
-                        // Log without error so it doesn't flood the error list.
+                    } elseif ($isAccountDelete && self::originConfirmsGone($actorId)) {
+                        // Verification failed because the actor is gone, and its server
+                        // confirms it. Log without error so it doesn't flood the error list.
                         $sigError = '';
-                    } elseif ($type === 'Delete' && !CryptoModel::fetchPublicKey($actorId)) {
+                    } elseif ($type === 'Delete' && !$isAccountDelete && !CryptoModel::fetchPublicKey($actorId)
+                        && self::originConfirmsGone($objId)) {
                     // Post-Delete from an actor whose key can no longer be fetched
                     // (account deleted on their server). Mastodon sends individual post
                     // Tombstones after the account Delete, by which point the key is gone.
-                    // Accepting is safe — worst case a cached post is removed.
+                    // The post's own server must confirm that it is gone.
                     $sigError = '';
                     } else {
                     $detail = trim((string)($httpSigResult['error'] ?? ''));
@@ -908,9 +938,10 @@ class InboxProcessor
                 $sigError = '';
                 } elseif (self::isLegacyGhostBodySignatureCompatible($activity, $actorId, (string)$type)) {
                 $sigError = '';
-                } elseif (!$isAccountDelete) {
-                // Unsigned requests are only tolerated for actor tombstones. Accepting unsigned
-                // post Deletes would let anyone forge a cache purge for arbitrary remote content.
+                } elseif (!$isAccountDelete || !self::originConfirmsGone($actorId)) {
+                // Unsigned requests are only tolerated for actor tombstones that the actor's
+                // own server confirms. Otherwise anyone could forge an account Delete and
+                // remove the follows and posts of an account that still exists.
                 $sigError = 'Missing HTTP Signature — rejected';
                 $rsaDetail = trim((string)($rsaSigResult['error'] ?? ''));
                 if ($rsaDetail !== '') $sigError .= ' rsa=' . $rsaDetail;
