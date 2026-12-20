@@ -655,7 +655,8 @@ class AdminCtrl
         $current['open_reg'] = $openReg;
         $current['post_chars'] = $current['post_chars'] ?? AP_POST_CHARS;
         $current['debug'] = $current['debug'] ?? AP_DEBUG;
-        $current['version'] = $current['version'] ?? AP_VERSION;
+        // The version comes from the code (config/config.php); drop the copy older installs stored.
+        unset($current['version']);
         $current['software'] = $current['software'] ?? AP_SOFTWARE;
         $current['source_url'] = $sourceUrl !== '' ? $sourceUrl : $baseUrl;
         $current['atproto_did'] = $atprotoDid;
