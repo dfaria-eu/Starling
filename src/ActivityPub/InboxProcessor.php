@@ -47,14 +47,24 @@ class InboxProcessor
         $actorPath = (string)(parse_url($actorId, PHP_URL_PATH) ?? '');
         if (!str_contains($actorPath, '/.ghost/activitypub/')) return false;
 
-        // Try to fetch the actor, but don't hard-fail if the fetch fails.
-        // The HTTP Signature verification already attempted a forced fetch; if the
-        // Ghost server was temporarily unreachable both attempts would fail, causing
-        // valid Ghost activities to be rejected. Since we already confirmed this is
-        // a Ghost instance via the path check, accept the activity even when the
-        // actor can't be fetched — it will be fetched later when needed.
-        $actor = RemoteActorModel::fetch($actorId);
-        if ($actor && trim((string)($actor['public_key'] ?? '')) === '') return false;
+        // The body signature fields are not verified cryptographically here (that
+        // already failed above), so their presence proves nothing: anyone can write
+        // them. Require proof from Ghost itself instead: the activity must be
+        // published at its id, on the actor's origin, with the same actor, type
+        // and object.
+        $activityId = trim((string)($activity['id'] ?? ''));
+        if ($activityId === '' || !self::urlHostMatches($activityId, $actorId)) return false;
+        $origin = RemoteActorModel::httpGetDetailed(
+            $activityId,
+            'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams", application/ld+json'
+        );
+        if (!$origin['ok'] || !is_array($origin['data'])) return false;
+        $published = $origin['data'];
+        if (($published['id'] ?? '') !== $activityId) return false;
+        if (($published['type'] ?? '') !== $type) return false;
+        if (!self::sameActorIdentity(self::apObjectId($published['actor'] ?? ''), $actorId)) return false;
+        $objectId = self::apObjectId($activity['object'] ?? '');
+        if ($objectId === '' || self::apObjectId($published['object'] ?? '') !== $objectId) return false;
 
         $createdTs = strtotime($created);
         if ($createdTs === false || abs(time() - $createdTs) > 43200) return false;
